@@ -1,0 +1,65 @@
+name: macOS runner test
+
+on:
+  push:
+    branches: [ci-macos-test]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build-macos:
+    name: ${{ matrix.os }} ${{ matrix.try }}
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {os: macos-latest, try: 1}
+          - {os: macos-latest, try: 2}
+          - {os: macos-15-intel, try: 1}
+          - {os: macos-15-intel, try: 2}
+          - {os: macos-26-intel, try: 1}
+    runs-on: ${{ matrix.os }}
+    env:
+      PGEXPORTER_ROOT: ${{ github.workspace }}
+      BUILD_DIR: ${{ github.workspace }}/build
+      POSTGRESQL_VERSION: "@19"
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v6
+      - name: Set up Homebrew
+        id: set-up-homebrew
+        uses: Homebrew/actions/setup-homebrew@2026.09.28.1
+      - name: Install dependencies
+        run: |
+          brew update
+          brew install \
+            llvm \
+            libyaml \
+            docutils \
+            check \
+            postgresql${POSTGRESQL_VERSION} \
+            curl \
+            sqlite
+      - name: Add PostgreSQL to PATH
+        run: |
+          echo "$(brew --prefix postgresql${POSTGRESQL_VERSION})/bin" >> $GITHUB_PATH
+      - name: Build with Clang
+        run: |
+          mkdir -p $BUILD_DIR
+          cd $BUILD_DIR
+          # Use Homebrew's Clang rather than whatever Apple Clang ships with the
+          # runner's Xcode: older Xcode command line tools (e.g. Xcode 15's Apple
+          # Clang 15) reject a plain `= {0}` initializer on an _Atomic-qualified
+          # pointer/function-pointer type. The project's floor is Clang 16+.
+          export CC=$(brew --prefix llvm)/bin/clang
+          cmake -DCMAKE_BUILD_TYPE=Debug -DDOCS=FALSE ..
+          make -j$(sysctl -n hw.ncpu)
+
+      - name: Show logs on failure
+        if: failure()
+        working-directory: ${{ env.BUILD_DIR }}
+        run: |
+          cat ./log/pgexporter.log || echo "pgexporter.log not found"
